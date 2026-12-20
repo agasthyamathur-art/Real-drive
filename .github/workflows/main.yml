@@ -4,8 +4,7 @@ name: Build REAL DRIVE IPA
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
@@ -15,42 +14,110 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      - name: Download source code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Find Xcode project
+      - name: Extract uploaded project ZIP
         run: |
-          PROJECT=$(find . -name REALDRIVE.xcodeproj -print -quit)
-          if [ -z "$PROJECT" ]; then
-            echo "REALDRIVE.xcodeproj not found"
+          ZIP=$(find . -type f -name '*.zip' \
+            ! -path './.git/*' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "No project ZIP found!"
             exit 1
           fi
-          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+
+          mkdir -p "$RUNNER_TEMP/source"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/source"
+
+          find "$RUNNER_TEMP/source" \
+            -name '__MACOSX' -type d -exec rm -rf {} +
+          find "$RUNNER_TEMP/source" \
+            -name '.DS_Store' -type f -delete
+
+      - name: Locate Xcode project
+        run: |
+          ROOT="$RUNNER_TEMP/source"
+
+          WORKSPACE=$(find "$ROOT" -name '*.xcworkspace' \
+            -type d | head -n 1)
+
+          PROJECT=$(find "$ROOT" -name '*.xcodeproj' \
+            -type d | head -n 1)
+
+          if [ -n "$WORKSPACE" ]; then
+            echo "BUILD_TYPE=workspace" >> "$GITHUB_ENV"
+            echo "BUILD_PATH=$WORKSPACE" >> "$GITHUB_ENV"
+          elif [ -n "$PROJECT" ]; then
+            echo "BUILD_TYPE=project" >> "$GITHUB_ENV"
+            echo "BUILD_PATH=$PROJECT" >> "$GITHUB_ENV"
+          else
+            echo "No Xcode project or workspace found in ZIP"
+            find "$ROOT" -maxdepth 4 -type f
+            exit 1
+          fi
+
+      - name: Discover build scheme
+        run: |
+          if [ "$BUILD_TYPE" = "workspace" ]; then
+            xcodebuild -list -json -workspace "$BUILD_PATH" \
+              > "$RUNNER_TEMP/list.json"
+          else
+            xcodebuild -list -json -project "$BUILD_PATH" \
+              > "$RUNNER_TEMP/list.json"
+          fi
+
+          python3 -c '
+          import json, os
+          d=json.load(open(os.environ["RUNNER_TEMP"]+"/list.json"))
+          obj=next(iter(d.values()))
+          schemes=obj.get("schemes", [])
+          if not schemes:
+              raise SystemExit("No shared build scheme found")
+          print("Available schemes:", schemes)
+          open(os.environ["RUNNER_TEMP"]+"/scheme.txt","w").write(schemes[0])
+          '
+
+          echo "SCHEME=$(cat "$RUNNER_TEMP/scheme.txt")" >> "$GITHUB_ENV"
 
       - name: Build iPhone app
         run: |
-          xcodebuild \
-            -project "$PROJECT" \
-            -scheme REALDRIVE \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath "$RUNNER_TEMP/Build" \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+          if [ "$BUILD_TYPE" = "workspace" ]; then
+            xcodebuild \
+              -workspace "$BUILD_PATH" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath "$RUNNER_TEMP/Build" \
+              CODE_SIGNING_ALLOWED=NO build
+          else
+            xcodebuild \
+              -project "$BUILD_PATH" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath "$RUNNER_TEMP/Build" \
+              CODE_SIGNING_ALLOWED=NO build
+          fi
 
       - name: Package IPA
         run: |
-          APP="$RUNNER_TEMP/Build/Build/Products/Release-iphoneos/REALDRIVE.app"
-          test -d "$APP"
+          APP=$(find "$RUNNER_TEMP/Build/Build/Products/Release-iphoneos" \
+            -maxdepth 1 -name '*.app' -type d | head -n 1)
+
+          if [ -z "$APP" ]; then
+            echo "Built app not found"
+            exit 1
+          fi
+
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
           zip -qry REAL_DRIVE_MONZA.ipa Payload
 
-      - name: Upload IPA
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: REAL_DRIVE_MONZA_IPA
           path: ${{ runner.temp }}/REAL_DRIVE_MONZA.ipa
           if-no-files-found: error
-          retention-days: 7
