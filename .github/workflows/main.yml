@@ -29,7 +29,7 @@ jobs:
 
       - name: Extract Android project
         run: |
-          unzip -q REAL_DRIVE_ZARAYA_Android_Project.zip -d source
+          unzip -q REAL_DRIVE_ZARAYA_Android_Project2.zip -d source
           test -f source/settings.gradle
           test -f source/app/build.gradle
 
