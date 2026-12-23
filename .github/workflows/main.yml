@@ -1,0 +1,64 @@
+name: Build REAL DRIVE Android APK
+
+'on':
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Extract Android project
+        run: |
+          unzip -q REAL_DRIVE_ZARAYA_Android_Project.zip -d source
+          test -f source/settings.gradle
+          test -f source/app/build.gradle
+
+      - name: Fix JVM target compatibility
+        run: |
+          FILE="source/app/build.gradle"
+          if ! grep -q "compileOptions" "$FILE"; then
+            sed -i '/android {/a\
+              compileOptions {\
+                  sourceCompatibility JavaVersion.VERSION_17\
+                  targetCompatibility JavaVersion.VERSION_17\
+              }' "$FILE"
+          fi
+
+          if ! grep -q "kotlinOptions" "$FILE"; then
+            sed -i '/android {/a\
+              kotlinOptions {\
+                  jvmTarget = "17"\
+              }' "$FILE"
+          fi
+
+      - name: Build APK
+        run: |
+          cd source
+          gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: REAL-DRIVE-ZARAYA-debug-apk
+          path: source/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
